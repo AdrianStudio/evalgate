@@ -1,0 +1,13 @@
+# Baseline triage bundle. The hash covers model, provider, params and prompt content;
+# name and version are labels only. prompt_file is relative to this file.
+name: triage
+version: "1.0"
+model: mock/triage-baseline
+provider:
+  order: ["mock"]
+  allow_fallbacks: false  # explicit: OpenRouter defaults to true
+prompt_file: ../prompts/triage-v1.0.md
+params:
+  temperature: 0
+  max_tokens: 1024
+  seed: 42
