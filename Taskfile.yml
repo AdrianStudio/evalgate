@@ -22,8 +22,25 @@ tasks:
     cmds:
       - uv run ruff format .
 
+  hash:
+    desc: Print the baseline bundle name, version and hash
+    cmds:
+      - uv run python -m evalgate.bundle registry/triage-v1.0.yaml
+
+  docs:
+    desc: Fail if any tracked Markdown file contains an em dash
+    cmds:
+      # git grep searches tracked files only and exits 0 on a hit, 1 when clean and
+      # >1 on error, so a git failure is never mistaken for a clean result.
+      - |
+        rc=0
+        git grep -n "—" -- '*.md' || rc=$?
+        if [ "$rc" -eq 0 ]; then echo "em dash found in tracked Markdown"; exit 1; fi
+        if [ "$rc" -ne 1 ]; then echo "git grep failed with exit code $rc"; exit "$rc"; fi
+
   check:
-    desc: Run lint and tests
+    desc: Run lint, docs and tests
     cmds:
       - task: lint
+      - task: docs
       - task: test
