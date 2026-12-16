@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
-from evalgate.dataset import load_dataset
+import pytest
+
+from evalgate.dataset import DatasetError, load_dataset
 
 
 def _case(**overrides: Any) -> dict[str, Any]:
@@ -32,3 +35,65 @@ def test_loads_cases_in_file_order(tmp_path: Path) -> None:
     assert [c.id for c in cases] == ["cap-idn-001", "pol-mfa-001"]
     assert cases[1].slice == "policy"
     assert cases[0].expected.category == "identity"
+
+
+def test_missing_file_names_file(tmp_path: Path) -> None:
+    path = tmp_path / "missing.jsonl"
+    with pytest.raises(DatasetError, match=re.escape(f"{path}: cannot read dataset")):
+        load_dataset(path)
+
+
+def test_non_utf8_file_names_file(tmp_path: Path) -> None:
+    path = tmp_path / "golden.jsonl"
+    path.write_bytes(b'{"ticket": "caf\xe9"}\n')  # Latin-1 byte, invalid in UTF-8
+    with pytest.raises(DatasetError, match=re.escape(f"{path}: cannot read dataset")):
+        load_dataset(path)
+
+
+def test_empty_file_rejected(tmp_path: Path) -> None:
+    path = _write(tmp_path)
+    with pytest.raises(DatasetError, match=re.escape(f"{path}: dataset is empty")):
+        load_dataset(path)
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t"])
+def test_blank_line_names_line(tmp_path: Path, blank: str) -> None:
+    second = json.dumps(_case(id="cap-idn-002"))
+    path = _write(tmp_path, json.dumps(_case()), blank, second)
+    with pytest.raises(DatasetError, match=re.escape(f"{path}:2: blank line")):
+        load_dataset(path)
+
+
+def test_invalid_json_names_line(tmp_path: Path) -> None:
+    path = _write(tmp_path, json.dumps(_case()), "{not json}")
+    with pytest.raises(DatasetError, match=re.escape(f"{path}:2: invalid case")):
+        load_dataset(path)
+
+
+@pytest.mark.parametrize(
+    ("case", "loc"),
+    [
+        (_case(slice="smoke"), ("slice",)),
+        (_case(notes="extra key"), ("notes",)),
+        (_case(rationale=""), ("rationale",)),
+        ({k: v for k, v in _case().items() if k != "rationale"}, ("rationale",)),
+        (_case(scenario="Pwd_Reset"), ("scenario",)),
+        (
+            _case(expected={"category": "hardware", "priority": "P3", "action": "answer"}),
+            ("expected", "category"),
+        ),
+        (
+            _case(expected={"category": "identity", "priority": 3, "action": "answer"}),
+            ("expected", "priority"),
+        ),
+    ],
+)
+def test_invalid_case_names_line_and_field(
+    tmp_path: Path, case: dict[str, Any], loc: tuple[str, ...]
+) -> None:
+    path = _write(tmp_path, json.dumps(case))
+    with pytest.raises(DatasetError, match=re.escape(f"{path}:1: invalid case")) as info:
+        load_dataset(path)
+    # Check pydantic's error location, not the message: tmp_path contains the test name,
+    # so a substring like "rationale" would match the path even if the wrong field failed.
+    assert [error["loc"] for error in info.value.__cause__.errors()] == [loc]
