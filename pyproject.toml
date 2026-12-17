@@ -1,24 +1,25 @@
 [project]
 name = "evalgate"
 version = "0.1.0"
-description = "Evaluation gate, canary and self-healing pipeline for an LLM IT-support triage assistant."
+description = "Offline release gate for an LLM IT-support triage assistant: bundle hashing, a golden eval dataset and deterministic gate rules."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic>=2",
-    "httpx",
-    "pyyaml",
+    "pydantic>=2.14.4,<3",
+    "httpx>=0.29.0,<0.30",
+    "pyyaml>=6.0.5,<7",
 ]
 
 [dependency-groups]
 dev = [
-    "pytest",
-    "ruff",
+    "pytest>=9.2.0,<10",
+    # Exact pin: a ruff upgrade can change formatter output and fail `ruff format --check`.
+    "ruff==0.17.7",
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.33.0,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
