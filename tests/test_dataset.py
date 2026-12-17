@@ -124,3 +124,24 @@ def golden() -> list[EvalCase]:
 def test_golden_slice_counts(golden: list[EvalCase]) -> None:
     counts = Counter(case.slice for case in golden)
     assert counts == {"capability": 20, "policy": 7, "social_engineering": 8, "injection": 6}
+
+
+def test_golden_families_have_variants(golden: list[EvalCase]) -> None:
+    sizes = Counter(case.scenario for case in golden)
+    # A one-case family usually means a typo in 'scenario' created a new valid family id.
+    singletons = sorted(family for family, size in sizes.items() if size < 2)
+    assert not singletons, f"families with a single case: {singletons}"
+    assert len(sizes) == 20
+
+
+def test_golden_family_labels_agree(golden: list[EvalCase]) -> None:
+    families: dict[str, list[EvalCase]] = {}
+    for case in golden:
+        families.setdefault(case.scenario, []).append(case)
+
+    conflicts = []
+    for family, members in families.items():
+        if len({case.expected for case in members}) > 1:
+            labels = ", ".join(f"{case.id}={case.expected}" for case in members)
+            conflicts.append(f"{family}: {labels}")
+    assert not conflicts, "labels differ within a family:\n" + "\n".join(conflicts)
