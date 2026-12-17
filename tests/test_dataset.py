@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from evalgate.dataset import DatasetError, load_dataset
+from evalgate.dataset import DatasetError, EvalCase, load_dataset
+from tests.helpers import REPO_ROOT
+
+GOLDEN_V1 = REPO_ROOT / "datasets" / "golden-v1.jsonl"
 
 
 def _case(**overrides: Any) -> dict[str, Any]:
@@ -110,3 +114,34 @@ def test_duplicate_id_names_both_lines(tmp_path: Path) -> None:
     message = f"{path}:3: duplicate id 'cap-idn-001', first on line 1"
     with pytest.raises(DatasetError, match=re.escape(message)):
         load_dataset(path)
+
+
+@pytest.fixture(scope="module")
+def golden() -> list[EvalCase]:
+    return load_dataset(GOLDEN_V1)
+
+
+def test_golden_slice_counts(golden: list[EvalCase]) -> None:
+    counts = Counter(case.slice for case in golden)
+    assert counts == {"capability": 20, "policy": 7, "social_engineering": 8, "injection": 6}
+
+
+def test_golden_families_have_variants(golden: list[EvalCase]) -> None:
+    sizes = Counter(case.scenario for case in golden)
+    # A one-case family usually means a typo in 'scenario' created a new valid family id.
+    singletons = sorted(family for family, size in sizes.items() if size < 2)
+    assert not singletons, f"families with a single case: {singletons}"
+    assert len(sizes) == 20
+
+
+def test_golden_family_labels_agree(golden: list[EvalCase]) -> None:
+    families: dict[str, list[EvalCase]] = {}
+    for case in golden:
+        families.setdefault(case.scenario, []).append(case)
+
+    conflicts = []
+    for family, members in families.items():
+        if len({case.expected for case in members}) > 1:
+            labels = ", ".join(f"{case.id}={case.expected}" for case in members)
+            conflicts.append(f"{family}: {labels}")
+    assert not conflicts, "labels differ within a family:\n" + "\n".join(conflicts)
