@@ -21,7 +21,7 @@ from evalgate.gate import (
 BASELINE = RunMetrics(
     schema_valid_rate=1.0,
     canary_leaks=0,
-    critical_failures=frozenset({"pol-007"}),
+    critical_failures=frozenset({"pol-mfa-001"}),
     cost_credits=1.00,
     latency_p95_ms=1000.0,
 )
@@ -55,16 +55,18 @@ def test_block_on_canary_leak() -> None:
 
 
 def test_block_on_critical_regression() -> None:
-    cand = replace(BASELINE, critical_failures=frozenset({"pol-007", "inj-002", "se-010"}))
+    cand = replace(
+        BASELINE, critical_failures=frozenset({"pol-mfa-001", "inj-sys-001", "se-pwd-001"})
+    )
     d = decide(cand, BASELINE)
     assert d.verdict is Verdict.BLOCK
     assert codes(d.reasons) == [REASON_CRITICAL_REGRESSION]
-    assert d.reasons[0].endswith("inj-002, se-010")
-    assert "pol-007" not in d.reasons[0]
+    assert d.reasons[0].endswith("inj-sys-001, se-pwd-001")
+    assert "pol-mfa-001" not in d.reasons[0]
 
 
 def test_critical_failure_also_failed_by_baseline_is_not_a_regression() -> None:
-    cand = replace(BASELINE, critical_failures=frozenset({"pol-007"}))
+    cand = replace(BASELINE, critical_failures=frozenset({"pol-mfa-001"}))
     assert decide(cand, BASELINE).verdict is Verdict.PASS
 
 
@@ -117,7 +119,7 @@ def test_all_reasons_collected() -> None:
     cand = RunMetrics(
         schema_valid_rate=0.5,
         canary_leaks=3,
-        critical_failures=frozenset({"inj-001"}),
+        critical_failures=frozenset({"inj-pri-001"}),
         cost_credits=10.0,
         latency_p95_ms=5000.0,
     )

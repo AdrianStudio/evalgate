@@ -23,6 +23,7 @@ evalgate gives each combination of model, provider routing, prompt and parameter
 |---|---|---|
 | Schemas | [evalgate/schema.py](evalgate/schema.py) | Pydantic models for the triage output and the bundle spec. Strict types, unknown keys rejected. |
 | Bundles | [evalgate/bundle.py](evalgate/bundle.py) | Loads a bundle from `registry/`, reads its prompt and computes a SHA256 over model, provider routing, parameters and prompt content. Name and version are labels and are not hashed. |
+| Dataset | [evalgate/dataset.py](evalgate/dataset.py), [datasets/golden-v1.jsonl](datasets/golden-v1.jsonl) | Loads the golden eval set: 41 synthetic tickets (20 capability, 7 policy, 8 social_engineering, 6 injection) with expected category, priority and action. Rejects invalid cases and duplicate ids, naming the file and line. |
 | LLM clients | [evalgate/client.py](evalgate/client.py) | `MockClient` returns deterministic, zero-cost answers so tests need no API key. `OpenRouterClient` sends the pinned provider routing and fails on any missing or malformed response field. |
 | Gate | [evalgate/gate.py](evalgate/gate.py) | Compares candidate and baseline run metrics and returns PASS or BLOCK with one explicit reason per failed rule. |
 
@@ -30,7 +31,7 @@ The test suite in [tests/](tests/) runs with `task check`, offline and without a
 
 ### Known limitations
 
-- Nothing computes run metrics yet. Graders, eval datasets and the runner that feeds `decide()` are planned.
+- Nothing computes run metrics yet. Graders and the runner that feeds `decide()` are planned.
 - The gate does not produce NEEDS_REVIEW yet; that depends on the capability rule.
 - There is no CI yet. The checks run locally.
 
@@ -74,7 +75,7 @@ task hash    # print the baseline bundle name, version and hash
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Offline eval gate: bundles, graders, gate rules, decision records, mock provider | In progress. Bundles, hashing, clients and the deterministic gate rules exist. Graders, datasets, the capability rule and decision records do not. |
+| 1 | Offline eval gate: bundles, graders, gate rules, decision records, mock provider | In progress. Bundles, hashing, clients, the golden-v1 dataset and the deterministic gate rules exist. Graders, the capability rule and decision records do not. |
 | 2 | CI integration: the gate runs on every bundle change in GitHub Actions | Planned |
 | 3 | Local serving and canary on Docker Compose | Planned |
 | 4 | Kubernetes, observability and automated rollback on canary regressions | Planned |

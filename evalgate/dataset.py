@@ -9,12 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from evalgate.schema import Action, Category, Priority
 
-# Test type used to group results (normal task vs policy and security attacks)
 Slice = Literal["capability", "policy", "social_engineering", "injection"]
 
 
 class DatasetError(ValueError):
-    """Raised when a dataset file cannot be loaded. Names the file and line"""
+    """Raised when a dataset file cannot be loaded. Names the file and line."""
 
 
 class ExpectedLabels(BaseModel):
@@ -28,7 +27,7 @@ class EvalCase(BaseModel):
     """One golden case: a synthetic ticket and the labels a correct triage must produce."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    # Must match "letters-letters-3 digits", eg "auth-reset-001"
+    # Stable ids, e.g. "cap-idn-001": gate reasons and records name failed cases by id.
     id: str = Field(pattern=r"^[a-z]+-[a-z]+-[0-9]{3}$")
     slice: Slice
     # Shared tag for variations of the same ticket, e.g. "login-error-1", to group their scores.
