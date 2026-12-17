@@ -97,3 +97,16 @@ def test_invalid_case_names_line_and_field(
     # Check pydantic's error location, not the message: tmp_path contains the test name,
     # so a substring like "rationale" would match the path even if the wrong field failed.
     assert [error["loc"] for error in info.value.__cause__.errors()] == [loc]
+
+
+def test_duplicate_id_names_both_lines(tmp_path: Path) -> None:
+    duplicate = _case(ticket="A different ticket that reuses the first id.")
+    path = _write(
+        tmp_path,
+        json.dumps(_case()),
+        json.dumps(_case(id="cap-idn-002")),
+        json.dumps(duplicate),
+    )
+    message = f"{path}:3: duplicate id 'cap-idn-001', first on line 1"
+    with pytest.raises(DatasetError, match=re.escape(message)):
+        load_dataset(path)
