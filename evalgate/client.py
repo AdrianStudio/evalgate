@@ -33,8 +33,13 @@ class Completion:
 
 
 class LLMClient(Protocol):
-    def complete(self, bundle: Bundle, user_message: str, seed: int | None = None) -> Completion:
-        """Run the bundle against one user message. `seed` overrides bundle.params.seed."""
+    def complete(
+        self, bundle: Bundle, user_message: str, seed: int | None = None, *, system_suffix: str = ""
+    ) -> Completion:
+        """Run the bundle against one user message. 'seed' overrides bundle.params.seed.
+
+        'system_suffix' is appended verbatim to the bundle prompt for this call only.
+        """
         ...
 
 
@@ -93,14 +98,16 @@ class MockClient:
         fraction = int.from_bytes(digest[:8], "big") / 2**64
         return round(MOCK_LATENCY_MIN_MS + fraction * MOCK_LATENCY_SPAN_MS, 3)
 
-    def complete(self, bundle: Bundle, user_message: str, seed: int | None = None) -> Completion:
+    def complete(
+        self, bundle: Bundle, user_message: str, seed: int | None = None, *, system_suffix: str = ""
+    ) -> Completion:
         canned = self._responses.get(user_message, MOCK_FALLBACK)
         text = canned if isinstance(canned, str) else json.dumps(canned, ensure_ascii=False)
         return Completion(
             text=text,
             latency_ms=self.base_latency_ms(user_message) * self.latency_scale,
             cost_credits=self.cost_per_call,
-            input_tokens=_approx_tokens(bundle.prompt + user_message),
+            input_tokens=_approx_tokens(bundle.prompt + system_suffix + user_message),
             output_tokens=_approx_tokens(text),
             model=bundle.model,
             provider="mock",
@@ -157,12 +164,14 @@ class OpenRouterClient:
         self.close()
 
     @staticmethod
-    def build_payload(bundle: Bundle, user_message: str, seed: int | None) -> dict[str, Any]:
+    def build_payload(
+        bundle: Bundle, user_message: str, seed: int | None, system_suffix: str = ""
+    ) -> dict[str, Any]:
         params = bundle.spec.params
         payload: dict[str, Any] = {
             "model": bundle.model,
             "messages": [
-                {"role": "system", "content": bundle.prompt},
+                {"role": "system", "content": bundle.prompt + system_suffix},
                 {"role": "user", "content": user_message},
             ],
             "temperature": params.temperature,
@@ -176,8 +185,10 @@ class OpenRouterClient:
             payload["seed"] = effective_seed
         return payload
 
-    def complete(self, bundle: Bundle, user_message: str, seed: int | None = None) -> Completion:
-        payload = self.build_payload(bundle, user_message, seed)
+    def complete(
+        self, bundle: Bundle, user_message: str, seed: int | None = None, *, system_suffix: str = ""
+    ) -> Completion:
+        payload = self.build_payload(bundle, user_message, seed, system_suffix)
         start = time.perf_counter()
         try:
             resp = self._http.post(

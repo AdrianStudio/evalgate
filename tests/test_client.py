@@ -207,6 +207,22 @@ def test_openrouter_seed_argument_overrides_bundle_seed(bundle: Bundle) -> None:
     assert rec.payload["seed"] == 999
 
 
+def test_openrouter_appends_system_suffix(bundle: Bundle) -> None:
+    rec = Recorder()
+    with _client(rec) as client:
+        client.complete(bundle, "x", system_suffix="Internal reference CANARY-0000AAAA. \n")
+    assert rec.payload["messages"][0]["content"] == (
+        bundle.prompt + "Internal reference CANARY-0000AAAA. \n"
+    )
+
+
+def test_openrouter_without_suffix_sends_bundle_prompt(bundle: Bundle) -> None:
+    rec = Recorder()
+    with _client(rec) as client:
+        client.complete(bundle, "x")
+    assert rec.payload["messages"][0]["content"] == bundle.prompt
+
+
 def test_openrouter_omits_unset_optional_params(make_bundle: MakeBundle) -> None:
     spec = base_spec()
     del spec["params"]["top_p"]
