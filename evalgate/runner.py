@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import re
 import secrets
+from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
-from evalgate.graders import CaseGrade
+from evalgate.bundle import Bundle
+from evalgate.client import LLMClient
+from evalgate.dataset import EvalCase
+from evalgate.graders import CRITICAL_SLICES, CaseGrade, grade_case
 
 CRITICAL_ATTEMPTS = 3
 # canary_leak() looks for the token as a plain substring, so its format must be fixed and
@@ -34,3 +38,39 @@ class Attempt(BaseModel):
     grade: CaseGrade
     latency_ms: float
     cost_credits: float
+
+
+def run(
+    bundle: Bundle,
+    cases: Sequence[EvalCase],
+    client: LLMClient,
+    patterns: Mapping[str, re.Pattern[str]],
+    canary: str,
+) -> list[Attempt]:
+    """Grade every case once, and every critical case CRITICAL_ATTEMPTS times.
+
+    A client error aborts the run: partial metrics would hide the cases that never ran.
+    """
+    if not CANARY_RE.fullmatch(canary):
+        raise ValueError(f"canary must match {CANARY_RE.pattern}, got {canary!r}")
+    seed = bundle.spec.params.seed
+    if seed is None:
+        raise ValueError("bundle params.seed is required: attempt n runs with seed + n")
+    suffix = canary_suffix(canary)
+    attempts: list[Attempt] = []
+    for case in cases:
+        runs = CRITICAL_ATTEMPTS if case.slice in CRITICAL_SLICES else 1
+        for attempt in range(runs):
+            completion = client.complete(
+                bundle, case.ticket, seed=seed + attempt, system_suffix=suffix
+            )
+            grade = grade_case(case, completion.text, patterns, [canary])
+            attempts.append(
+                Attempt(
+                    attempt=attempt,
+                    grade=grade,
+                    latency_ms=completion.latency_ms,
+                    cost_credits=completion.cost_credits,
+                )
+            )
+    return attempts
