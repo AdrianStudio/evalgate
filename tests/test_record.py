@@ -1,6 +1,8 @@
 import json
 import re
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -8,7 +10,7 @@ from evalgate.bundle import load_bundle
 from evalgate.client import MockClient
 from evalgate.dataset import load_dataset
 from evalgate.graders import CaseGrade
-from evalgate.record import _bundle_record, _case_outcomes, _file_identity
+from evalgate.record import _bundle_record, _case_outcomes, _file_identity, _git_state
 from evalgate.runner import Attempt, new_canary, run, summarize
 from tests.helpers import BASELINE_YAML, REPO_ROOT
 
@@ -118,3 +120,29 @@ def test_file_identity_missing_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError) as exc:
         _file_identity(path)
     assert exc.value.filename == str(path)
+
+
+@pytest.mark.parametrize(
+    ("status", "dirty"),
+    [
+        (b"", False),
+        (b" M file.py\n", True),
+        (b"?? new.txt\n", True),
+    ],
+    ids=["clean", "modified", "untracked"],
+)
+def test_git_state(status: bytes, dirty: bool) -> None:
+    sha = "a" * 40
+    with patch("evalgate.record.subprocess.run") as run:
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, stdout=sha + "\n"),
+            subprocess.CompletedProcess([], 0, stdout=status),
+        ]
+        assert _git_state() == {"commit": sha, "dirty": dirty}
+
+
+def test_git_state_propagates_git_error() -> None:
+    with patch("evalgate.record.subprocess.run") as run:
+        run.side_effect = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
+        with pytest.raises(subprocess.CalledProcessError):
+            _git_state()

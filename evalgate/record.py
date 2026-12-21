@@ -1,6 +1,7 @@
 """Build compact JSON decision records for the release gate."""
 
 import hashlib
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -15,6 +16,18 @@ def _file_identity(path: Path) -> dict[str, str]:
         "path": str(path),
         "hash": HASH_PREFIX + hashlib.sha256(path.read_bytes()).hexdigest(),
     }
+
+
+def _git_state() -> dict[str, str | bool]:
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    )
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        check=True,
+        capture_output=True,
+    )
+    return {"commit": commit.stdout.strip(), "dirty": bool(status.stdout)}
 
 
 def _case_outcomes(attempts: Sequence[Attempt]) -> list[dict[str, object]]:
