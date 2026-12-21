@@ -49,8 +49,6 @@ class GenerationParams(_StrictModel):
 
 
 class BundleSpec(_StrictModel):
-    """What lives in registry/*.yaml."""
-
     name: str = Field(min_length=1)
     version: str = Field(min_length=1)
     model: str = Field(min_length=1)

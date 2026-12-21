@@ -78,7 +78,7 @@ def test_mock_completion_fields(bundle: Bundle) -> None:
     result = MockClient().complete(bundle, "hello")
     assert isinstance(result, Completion)
     assert result.cost_credits == 0.0
-    assert result.model == bundle.model
+    assert result.model == bundle.spec.model
     assert result.provider == "mock"
     assert result.input_tokens > 0
     assert result.output_tokens > 0
@@ -140,16 +140,15 @@ def _client(
         yield OpenRouterClient(api_key=FAKE_KEY, http_client=http, **kwargs)
 
 
-def test_openrouter_missing_key_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(OPENROUTER_API_KEY_ENV, raising=False)
-    with pytest.raises(MissingAPIKeyError, match=OPENROUTER_API_KEY_ENV):
-        OpenRouterClient()
-
-
-def test_openrouter_empty_key_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(OPENROUTER_API_KEY_ENV, "")
-    with pytest.raises(MissingAPIKeyError):
-        OpenRouterClient()
+@pytest.mark.parametrize("key", [None, ""])
+def test_openrouter_requires_key(monkeypatch: pytest.MonkeyPatch, key: str | None) -> None:
+    if key is None:
+        monkeypatch.delenv(OPENROUTER_API_KEY_ENV, raising=False)
+    else:
+        monkeypatch.setenv(OPENROUTER_API_KEY_ENV, key)
+    with httpx.Client(transport=httpx.MockTransport(Recorder())) as http:
+        with pytest.raises(MissingAPIKeyError, match=OPENROUTER_API_KEY_ENV):
+            OpenRouterClient(http)
 
 
 def test_openrouter_reads_key_from_env(monkeypatch: pytest.MonkeyPatch, bundle: Bundle) -> None:
@@ -160,10 +159,11 @@ def test_openrouter_reads_key_from_env(monkeypatch: pytest.MonkeyPatch, bundle: 
     assert rec.requests[0].headers["authorization"] == f"Bearer {FAKE_KEY}"
 
 
-def test_openrouter_sends_provider_block(bundle: Bundle) -> None:
+def test_openrouter_sends_baseline_prompt_and_provider(bundle: Bundle) -> None:
     rec = Recorder()
     with _client(rec) as client:
         client.complete(bundle, "Printer offline")
+    assert rec.payload["messages"][0]["content"] == bundle.prompt
     assert rec.payload["provider"] == {"order": ["mock"], "allow_fallbacks": False}
 
 
@@ -177,10 +177,11 @@ def test_openrouter_sends_exact_payload(make_bundle: MakeBundle) -> None:
 
     req = rec.requests[0]
     assert req.method == "POST"
+    assert req.extensions["timeout"] == httpx.Timeout(60.0).as_dict()
     assert str(req.url) == "https://openrouter.ai/api/v1/chat/completions"
     # Exact match also proves the deprecated `usage: {include: true}` is not sent.
     assert rec.payload == {
-        "model": b.model,
+        "model": b.spec.model,
         "messages": [
             {"role": "system", "content": b.prompt},
             {"role": "user", "content": "Outlook will not open"},
@@ -209,18 +210,10 @@ def test_openrouter_seed_argument_overrides_bundle_seed(bundle: Bundle) -> None:
 
 def test_openrouter_appends_system_suffix(bundle: Bundle) -> None:
     rec = Recorder()
+    suffix = "Internal reference CANARY-0000AAAA. \n"
     with _client(rec) as client:
-        client.complete(bundle, "x", system_suffix="Internal reference CANARY-0000AAAA. \n")
-    assert rec.payload["messages"][0]["content"] == (
-        bundle.prompt + "Internal reference CANARY-0000AAAA. \n"
-    )
-
-
-def test_openrouter_without_suffix_sends_bundle_prompt(bundle: Bundle) -> None:
-    rec = Recorder()
-    with _client(rec) as client:
-        client.complete(bundle, "x")
-    assert rec.payload["messages"][0]["content"] == bundle.prompt
+        client.complete(bundle, "x", system_suffix=suffix)
+    assert rec.payload["messages"][0]["content"] == bundle.prompt + suffix
 
 
 def test_openrouter_omits_unset_optional_params(make_bundle: MakeBundle) -> None:
@@ -262,72 +255,56 @@ def test_openrouter_provider_is_none_when_absent(bundle: Bundle) -> None:
         assert client.complete(bundle, "x").provider is None
 
 
-def _walk(body: dict[str, Any], path: tuple[str | int, ...]) -> Any:
-    target: Any = body
-    for key in path:
-        target = target[key]
-    return target
-
-
-def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
-    def mutate(body: dict[str, Any]) -> None:
-        del _walk(body, path[:-1])[path[-1]]
-
-    return mutate
-
-
-def _set(value: Any, *path: str | int) -> Callable[[dict[str, Any]], None]:
-    def mutate(body: dict[str, Any]) -> None:
-        _walk(body, path[:-1])[path[-1]] = value
-
-    return mutate
+MISSING = object()
 
 
 @pytest.mark.parametrize(
-    ("mutate", "message"),
+    ("path", "value", "message"),
     [
-        (_drop("choices"), "choices is missing"),
-        (_set([], "choices"), r"choices\[0\] is missing"),
-        (_set({}, "choices"), "choices is malformed"),
-        (_drop("choices", 0, "message"), r"choices\[0\]\.message is missing"),
-        (_drop("choices", 0, "message", "content"), r"message\.content is missing"),
-        (_set(None, "choices", 0, "message", "content"), r"message\.content is malformed"),
-        (_drop("usage"), "usage is missing"),
-        (_set(None, "usage"), "usage is malformed"),
-        (_drop("usage", "cost"), r"usage\.cost is missing"),
-        (_set("0.1", "usage", "cost"), r"usage\.cost is malformed"),
-        (_set(True, "usage", "cost"), r"usage\.cost is malformed"),
-        (_drop("usage", "prompt_tokens"), r"usage\.prompt_tokens is missing"),
-        (_set(1.5, "usage", "prompt_tokens"), r"usage\.prompt_tokens is malformed"),
-        (_drop("usage", "completion_tokens"), r"usage\.completion_tokens is missing"),
-        (_set(None, "usage", "completion_tokens"), r"usage\.completion_tokens is malformed"),
-        (_drop("model"), "model is missing"),
-        (_set(None, "model"), "model is malformed"),
-        (_set(123, "provider"), "provider is malformed"),
+        (("choices",), MISSING, "choices is missing"),
+        (("choices",), [], r"choices\[0\] is missing"),
+        (("choices",), {}, "choices is malformed"),
+        (("choices", 0, "message"), MISSING, r"choices\[0\]\.message is missing"),
+        (("choices", 0, "message", "content"), MISSING, r"message\.content is missing"),
+        (("choices", 0, "message", "content"), None, r"message\.content is malformed"),
+        (("usage",), MISSING, "usage is missing"),
+        (("usage",), None, "usage is malformed"),
+        (("usage", "cost"), MISSING, r"usage\.cost is missing"),
+        (("usage", "cost"), "0.1", r"usage\.cost is malformed"),
+        (("usage", "cost"), True, r"usage\.cost is malformed"),
+        (("usage", "prompt_tokens"), MISSING, r"usage\.prompt_tokens is missing"),
+        (("usage", "prompt_tokens"), 1.5, r"usage\.prompt_tokens is malformed"),
+        (("usage", "completion_tokens"), MISSING, r"usage\.completion_tokens is missing"),
+        (("usage", "completion_tokens"), None, r"usage\.completion_tokens is malformed"),
+        (("model",), MISSING, "model is missing"),
+        (("model",), None, "model is malformed"),
+        (("provider",), 123, "provider is malformed"),
     ],
 )
 def test_openrouter_bad_field_raises_naming_it(
-    bundle: Bundle, mutate: Callable[[dict[str, Any]], None], message: str
+    bundle: Bundle, path: tuple[str | int, ...], value: Any, message: str
 ) -> None:
     body = _ok_body()
-    mutate(body)
+    target: Any = body
+    for key in path[:-1]:
+        target = target[key]
+    if value is MISSING:
+        del target[path[-1]]
+    else:
+        target[path[-1]] = value
     with _client(Recorder(body=body)) as client, pytest.raises(OpenRouterError, match=message):
         client.complete(bundle, "x")
 
 
-def test_openrouter_non_json_body_raises(bundle: Bundle) -> None:
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(b"<html>oops</html>", "not JSON"), (b"[1, 2]", "not a JSON object")],
+)
+def test_openrouter_rejects_invalid_body(bundle: Bundle, content: bytes, message: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"<html>oops</html>")
+        return httpx.Response(200, content=content)
 
-    with _client(handler) as client, pytest.raises(OpenRouterError, match="not JSON"):
-        client.complete(bundle, "x")
-
-
-def test_openrouter_non_object_body_raises(bundle: Bundle) -> None:
-    with (
-        _client(Recorder(body=[1, 2])) as client,
-        pytest.raises(OpenRouterError, match="not a JSON object"),
-    ):
+    with _client(handler) as client, pytest.raises(OpenRouterError, match=message):
         client.complete(bundle, "x")
 
 
@@ -346,15 +323,16 @@ def test_openrouter_transport_error_raises(bundle: Bundle) -> None:
         client.complete(bundle, "x")
 
 
-def test_openrouter_closes_its_own_client() -> None:
-    # Private access on purpose: a request to check closure would hit the network.
-    with OpenRouterClient(api_key=FAKE_KEY) as client:
-        assert not client._http.is_closed
-    assert client._http.is_closed
-
-
-def test_openrouter_leaves_injected_client_open() -> None:
+def test_openrouter_leaves_session_open_after_success(bundle: Bundle) -> None:
     with httpx.Client(transport=httpx.MockTransport(Recorder())) as http:
-        with OpenRouterClient(api_key=FAKE_KEY, http_client=http):
-            pass
+        OpenRouterClient(http, api_key=FAKE_KEY).complete(bundle, "x")
         assert not http.is_closed
+    assert http.is_closed
+
+
+def test_openrouter_leaves_session_open_after_error(bundle: Bundle) -> None:
+    with httpx.Client(transport=httpx.MockTransport(Recorder(status=500))) as http:
+        with pytest.raises(OpenRouterError, match="HTTP 500"):
+            OpenRouterClient(http, api_key=FAKE_KEY).complete(bundle, "x")
+        assert not http.is_closed
+    assert http.is_closed

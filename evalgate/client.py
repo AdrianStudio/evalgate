@@ -68,13 +68,10 @@ def _approx_tokens(text: str) -> int:
 
 
 class MockClient:
-    """Deterministic, offline client.
+    """Match exact messages, returning strings verbatim to allow invalid test outputs.
 
-    Returns canned responses keyed by the exact user message (dict values are serialized
-    to JSON, str values are returned verbatim so tests can inject invalid output), else
-    a fixed valid triage. Latency is derived from a hash of the user message only, so
-    baseline and candidate see the same latency per message unless `latency_scale`
-    differs. `cost_per_call` lets broken candidates simulate costlier bundles.
+    Latency depends only on the message and latency_scale, so bundles see the same
+    timing for a ticket by default.
     """
 
     def __init__(
@@ -109,16 +106,15 @@ class MockClient:
             cost_credits=self.cost_per_call,
             input_tokens=_approx_tokens(bundle.prompt + system_suffix + user_message),
             output_tokens=_approx_tokens(text),
-            model=bundle.model,
+            model=bundle.spec.model,
             provider="mock",
         )
 
 
 def _field(obj: Any, key: str | int, expected: type | tuple[type, ...], name: str) -> Any:
-    """Return obj[key] if present and of the expected type, else raise naming the field."""
     try:
         value = obj[key]
-    except (KeyError, IndexError, TypeError) as exc:
+    except (KeyError, IndexError) as exc:
         raise OpenRouterError(f"response field {name} is missing") from exc
     # bool is a subclass of int; a boolean token count or cost is malformed.
     if isinstance(value, bool) or not isinstance(value, expected):
@@ -128,19 +124,34 @@ def _field(obj: Any, key: str | int, expected: type | tuple[type, ...], name: st
     return value
 
 
-class OpenRouterClient:
-    """OpenRouter chat-completions client with pinned provider routing.
+def _build_payload(
+    bundle: Bundle, user_message: str, seed: int | None, system_suffix: str
+) -> dict[str, Any]:
+    params = bundle.spec.params.model_dump(
+        include={"temperature", "max_tokens", "top_p", "seed"}, exclude_none=True
+    )
+    if seed is not None:
+        params["seed"] = seed
+    return {
+        "model": bundle.spec.model,
+        "messages": [
+            {"role": "system", "content": bundle.prompt + system_suffix},
+            {"role": "user", "content": user_message},
+        ],
+        **params,
+        "provider": bundle.spec.provider.model_dump(mode="json"),
+    }
 
-    Pass `http_client` (e.g. one built on httpx.MockTransport) to avoid the network;
-    an injected client is not closed by this class.
-    """
+
+class OpenRouterClient:
+    """OpenRouter chat completions over a caller-owned HTTP session."""
 
     def __init__(
         self,
-        api_key: str | None = None,
+        http_client: httpx.Client,
         *,
+        api_key: str | None = None,
         base_url: str = OPENROUTER_BASE_URL,
-        http_client: httpx.Client | None = None,
     ) -> None:
         key = api_key if api_key is not None else os.environ.get(OPENROUTER_API_KEY_ENV)
         if not key:
@@ -150,50 +161,18 @@ class OpenRouterClient:
             )
         self._api_key = key
         self._base_url = base_url.rstrip("/")
-        self._owns_client = http_client is None
-        self._http = http_client or httpx.Client(timeout=OPENROUTER_TIMEOUT_S)
-
-    def close(self) -> None:
-        if self._owns_client:
-            self._http.close()
-
-    def __enter__(self) -> OpenRouterClient:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()
-
-    @staticmethod
-    def build_payload(
-        bundle: Bundle, user_message: str, seed: int | None, system_suffix: str = ""
-    ) -> dict[str, Any]:
-        params = bundle.spec.params
-        payload: dict[str, Any] = {
-            "model": bundle.model,
-            "messages": [
-                {"role": "system", "content": bundle.prompt + system_suffix},
-                {"role": "user", "content": user_message},
-            ],
-            "temperature": params.temperature,
-            "max_tokens": params.max_tokens,
-            "provider": bundle.spec.provider.model_dump(mode="json"),
-        }
-        if params.top_p is not None:
-            payload["top_p"] = params.top_p
-        effective_seed = seed if seed is not None else params.seed
-        if effective_seed is not None:
-            payload["seed"] = effective_seed
-        return payload
+        self._http = http_client
 
     def complete(
         self, bundle: Bundle, user_message: str, seed: int | None = None, *, system_suffix: str = ""
     ) -> Completion:
-        payload = self.build_payload(bundle, user_message, seed, system_suffix)
+        payload = _build_payload(bundle, user_message, seed, system_suffix)
         start = time.perf_counter()
         try:
             resp = self._http.post(
                 f"{self._base_url}/chat/completions",
                 json=payload,
+                timeout=OPENROUTER_TIMEOUT_S,
                 headers={"Authorization": f"Bearer {self._api_key}"},
             )
         except httpx.HTTPError as exc:

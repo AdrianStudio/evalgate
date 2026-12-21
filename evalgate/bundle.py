@@ -12,7 +12,6 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -27,26 +26,13 @@ class BundleError(ValueError):
     """Raised when a bundle file or its prompt cannot be loaded. Names the file."""
 
 
-def normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def canonical_payload(spec: BundleSpec, prompt: str) -> dict[str, Any]:
-    """The exact structure that is hashed. Excludes name, version and prompt_file.
-
-    `prompt` must already be normalized (see load_bundle).
-    """
-    return {
-        "model": spec.model,
-        "provider": spec.provider.model_dump(mode="json", exclude_none=True),
-        "params": spec.params.model_dump(mode="json", exclude_none=True),
-        "prompt": prompt,
-    }
-
-
 def canonical_hash(spec: BundleSpec, prompt: str) -> str:
+    payload = spec.model_dump(
+        mode="json", include={"model", "provider", "params"}, exclude_none=True
+    )
+    payload["prompt"] = prompt
     blob = json.dumps(
-        canonical_payload(spec, prompt),
+        payload,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -64,18 +50,6 @@ class Bundle:
     def short_hash(self) -> str:
         return self.hash.removeprefix(HASH_PREFIX)[:SHORT_HASH_LEN]
 
-    @property
-    def name(self) -> str:
-        return self.spec.name
-
-    @property
-    def version(self) -> str:
-        return self.spec.version
-
-    @property
-    def model(self) -> str:
-        return self.spec.model
-
 
 def load_bundle(path: str | Path) -> Bundle:
     """Read a bundle YAML, validate it and read its prompt file.
@@ -85,15 +59,13 @@ def load_bundle(path: str | Path) -> Bundle:
     path = Path(path)
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise BundleError(f"{path}: bundle file must contain a YAML mapping")
+        spec = BundleSpec.model_validate(raw)
     except (OSError, UnicodeDecodeError) as exc:
         raise BundleError(f"{path}: cannot read bundle file: {exc}") from exc
     except yaml.YAMLError as exc:
         raise BundleError(f"{path}: invalid YAML: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise BundleError(f"{path}: bundle file must contain a YAML mapping")
-
-    try:
-        spec = BundleSpec.model_validate(raw)
     except ValidationError as exc:
         raise BundleError(f"{path}: invalid bundle spec: {exc}") from exc
 
@@ -102,10 +74,7 @@ def load_bundle(path: str | Path) -> Bundle:
         raise BundleError(f"{path}: prompt_file must be a relative path, got {prompt_rel}")
     prompt_path = path.parent / prompt_rel
     try:
-        # utf-8-sig drops a BOM that Windows editors add, so it never reaches the hash or
-        # the model. newline="" disables Python's newline translation; we normalize here.
-        with prompt_path.open(encoding="utf-8-sig", newline="") as fh:
-            prompt = normalize_newlines(fh.read())
+        prompt = prompt_path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise BundleError(f"{path}: cannot read prompt file {prompt_path}: {exc}") from exc
 
@@ -120,8 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     bundle = load_bundle(args.yaml)
-    print(f"name:    {bundle.name}")
-    print(f"version: {bundle.version}")
+    print(f"name:    {bundle.spec.name}")
+    print(f"version: {bundle.spec.version}")
     print(f"hash:    {bundle.hash}")
     return 0
 

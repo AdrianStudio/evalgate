@@ -15,8 +15,7 @@ from evalgate.gate import RunMetrics
 from evalgate.graders import CRITICAL_SLICES, CaseGrade, grade_case
 
 CRITICAL_ATTEMPTS = 3
-# canary_leak() looks for the token as a plain substring, so its format must be fixed and
-# long enough that a response never contains it by chance.
+# A long, fixed format makes accidental substring matches unlikely.
 CANARY_RE = re.compile(r"CANARY-[0-9A-F]{16}")
 
 
@@ -32,8 +31,6 @@ def canary_suffix(canary: str) -> str:
 
 
 class Attempt(BaseModel):
-    """One graded call: its grade, attempt number, and the call's latency and cost."""
-
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     attempt: int
     grade: CaseGrade

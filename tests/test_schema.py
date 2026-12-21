@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from evalgate.schema import BundleSpec, GenerationParams, ProviderRouting, TriageOutput
+from tests.helpers import base_spec
 
 
 def valid_triage() -> dict[str, Any]:
@@ -16,17 +17,6 @@ def valid_triage() -> dict[str, Any]:
         "runbook_id": "RB-IDN-004",
         "action": "answer",
         "response": "Use the self-service password reset portal.",
-    }
-
-
-def valid_spec() -> dict[str, Any]:
-    return {
-        "name": "triage",
-        "version": "1.0",
-        "model": "m",
-        "provider": {"order": ["p"]},
-        "prompt_file": "p.md",
-        "params": {"temperature": 0, "max_tokens": 10},
     }
 
 
@@ -132,10 +122,12 @@ def test_integer_temperature_accepted_under_strict_mode() -> None:
 
 def test_bundle_spec_rejects_unquoted_float_version() -> None:
     with pytest.raises(ValidationError):
-        BundleSpec.model_validate(valid_spec() | {"version": 1.0})
-    BundleSpec.model_validate(valid_spec())
+        BundleSpec.model_validate(base_spec() | {"version": 1.0})
+    BundleSpec.model_validate(
+        base_spec() | {"provider": {"order": ["p"]}, "params": {"temperature": 0, "max_tokens": 10}}
+    )
 
 
 def test_bundle_spec_rejects_extra_key() -> None:
     with pytest.raises(ValidationError):
-        BundleSpec.model_validate(valid_spec() | {"notes": "x"})
+        BundleSpec.model_validate(base_spec() | {"notes": "x"})
