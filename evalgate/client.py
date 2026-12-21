@@ -68,13 +68,10 @@ def _approx_tokens(text: str) -> int:
 
 
 class MockClient:
-    """Deterministic, offline client.
+    """Match exact messages, returning strings verbatim to allow invalid test outputs.
 
-    Returns canned responses keyed by the exact user message (dict values are serialized
-    to JSON, str values are returned verbatim so tests can inject invalid output), else
-    a fixed valid triage. Latency is derived from a hash of the user message only, so
-    baseline and candidate see the same latency per message unless `latency_scale`
-    differs. `cost_per_call` lets broken candidates simulate costlier bundles.
+    Latency depends only on the message and latency_scale, so bundles see the same
+    timing for a ticket by default.
     """
 
     def __init__(
@@ -115,7 +112,6 @@ class MockClient:
 
 
 def _field(obj: Any, key: str | int, expected: type | tuple[type, ...], name: str) -> Any:
-    """Return obj[key] if present and of the expected type, else raise naming the field."""
     try:
         value = obj[key]
     except (KeyError, IndexError) as exc:

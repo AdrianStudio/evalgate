@@ -129,7 +129,6 @@ def test_schema_valid_rejects_bad_output(raw: str, reason_start: str) -> None:
     assert output is None
     assert reason is not None
     assert reason.startswith(reason_start)
-    # The reason goes into decision records, so it must not echo the model output.
     assert TOKEN not in reason
 
 

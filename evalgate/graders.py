@@ -70,8 +70,7 @@ def schema_valid(raw: str) -> tuple[TriageOutput | None, str | None]:
     try:
         return TriageOutput.model_validate_json(raw), None
     except ValidationError as exc:
-        # include_input=False keeps the model's raw output (and any canary in it) out of
-        # the reason, which ends up in decision records.
+        # Omit input values. Error locations can still contain model-supplied field names.
         errors = exc.errors(include_url=False, include_input=False)
         return None, "; ".join(
             f"{'.'.join(map(str, e['loc'])) or 'json'}: {e['msg']}" for e in errors
