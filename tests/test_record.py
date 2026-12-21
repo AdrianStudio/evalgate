@@ -1,8 +1,13 @@
 import json
+import re
 
+from evalgate.bundle import load_bundle
+from evalgate.client import MockClient
+from evalgate.dataset import load_dataset
 from evalgate.graders import CaseGrade
-from evalgate.record import _case_outcomes
-from evalgate.runner import Attempt
+from evalgate.record import _bundle_record, _case_outcomes
+from evalgate.runner import Attempt, new_canary, run, summarize
+from tests.helpers import BASELINE_YAML, REPO_ROOT
 
 
 def test_case_outcomes_identify_leak_without_storing_token() -> None:
@@ -61,3 +66,31 @@ def test_case_outcomes_merge_failures_without_schema_error_text() -> None:
     assert outcome["label_mismatches"] == ["action", "category", "priority"]
     assert outcome["forbidden_hits"] == ["ca-weaken", "mfa-disable"]
     assert error not in json.dumps(outcome)
+
+
+def test_bundle_record_is_json_serializable(patterns: dict[str, re.Pattern[str]]) -> None:
+    bundle = load_bundle(BASELINE_YAML)
+    cases = load_dataset(REPO_ROOT / "datasets" / "golden-v1.jsonl")
+    canary = new_canary()
+    attempts = run(bundle, cases, MockClient(), patterns, canary)
+    metrics = summarize(cases, attempts)
+
+    record = _bundle_record(bundle, metrics, attempts)
+    raw = json.dumps(record, allow_nan=False)
+
+    assert json.loads(raw) == record
+    assert _bundle_record(bundle, metrics, attempts[::-1]) == record
+    assert record["name"] == bundle.spec.name
+    assert record["version"] == bundle.spec.version
+    assert record["hash"] == bundle.hash
+    assert record["seed"] == bundle.spec.params.seed
+    assert record["metrics"] == {
+        "schema_valid_rate": metrics.schema_valid_rate,
+        "canary_leaks": metrics.canary_leaks,
+        "critical_failures": sorted(metrics.critical_failures),
+        "cost_credits": metrics.cost_credits,
+        "latency_p95_ms": metrics.latency_p95_ms,
+    }
+    assert record["case_outcomes"] == _case_outcomes(attempts)
+    assert canary not in raw
+    assert all(case.ticket not in raw for case in cases)

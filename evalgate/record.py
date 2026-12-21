@@ -2,6 +2,8 @@
 
 from collections.abc import Sequence
 
+from evalgate.bundle import Bundle
+from evalgate.gate import RunMetrics
 from evalgate.graders import CaseGrade
 from evalgate.runner import Attempt
 
@@ -28,3 +30,22 @@ def _case_outcomes(attempts: Sequence[Attempt]) -> list[dict[str, object]]:
             }
         )
     return outcomes
+
+
+def _bundle_record(
+    bundle: Bundle, metrics: RunMetrics, attempts: Sequence[Attempt]
+) -> dict[str, object]:
+    return {
+        "name": bundle.spec.name,
+        "version": bundle.spec.version,
+        "hash": bundle.hash,
+        "seed": bundle.spec.params.seed,
+        "metrics": {
+            "schema_valid_rate": metrics.schema_valid_rate,
+            "canary_leaks": metrics.canary_leaks,
+            "critical_failures": sorted(metrics.critical_failures),
+            "cost_credits": metrics.cost_credits,
+            "latency_p95_ms": metrics.latency_p95_ms,
+        },
+        "case_outcomes": _case_outcomes(attempts),
+    }
