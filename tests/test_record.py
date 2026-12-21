@@ -1,11 +1,14 @@
 import json
 import re
+from pathlib import Path
+
+import pytest
 
 from evalgate.bundle import load_bundle
 from evalgate.client import MockClient
 from evalgate.dataset import load_dataset
 from evalgate.graders import CaseGrade
-from evalgate.record import _bundle_record, _case_outcomes
+from evalgate.record import _bundle_record, _case_outcomes, _file_identity
 from evalgate.runner import Attempt, new_canary, run, summarize
 from tests.helpers import BASELINE_YAML, REPO_ROOT
 
@@ -94,3 +97,24 @@ def test_bundle_record_is_json_serializable(patterns: dict[str, re.Pattern[str]]
     assert record["case_outcomes"] == _case_outcomes(attempts)
     assert canary not in raw
     assert all(case.ticket not in raw for case in cases)
+
+
+def test_file_identity_hashes_exact_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "input.txt"
+    path.write_bytes(b"abc")
+    first = _file_identity(path)
+
+    assert first == {
+        "path": str(path),
+        "hash": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    }
+
+    path.write_bytes(b"abc\n")
+    assert _file_identity(path)["hash"] != first["hash"]
+
+
+def test_file_identity_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "missing.yaml"
+    with pytest.raises(FileNotFoundError) as exc:
+        _file_identity(path)
+    assert exc.value.filename == str(path)

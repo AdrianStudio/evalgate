@@ -1,11 +1,20 @@
 """Build compact JSON decision records for the release gate."""
 
+import hashlib
 from collections.abc import Sequence
+from pathlib import Path
 
-from evalgate.bundle import Bundle
+from evalgate.bundle import HASH_PREFIX, Bundle
 from evalgate.gate import RunMetrics
 from evalgate.graders import CaseGrade
 from evalgate.runner import Attempt
+
+
+def _file_identity(path: Path) -> dict[str, str]:
+    return {
+        "path": str(path),
+        "hash": HASH_PREFIX + hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
 
 
 def _case_outcomes(attempts: Sequence[Attempt]) -> list[dict[str, object]]:
