@@ -1,18 +1,21 @@
 import json
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from evalgate import __version__
 from evalgate.bundle import load_bundle
 from evalgate.client import MockClient
 from evalgate.dataset import load_dataset
+from evalgate.gate import GateThresholds, decide
 from evalgate.graders import CaseGrade
-from evalgate.record import _bundle_record, _case_outcomes, _file_identity, _git_state
+from evalgate.record import _bundle_record, _case_outcomes, _file_identity, _git_state, build_record
 from evalgate.runner import Attempt, new_canary, run, summarize
-from tests.helpers import BASELINE_YAML, REPO_ROOT
+from tests.helpers import BASELINE_YAML, REPO_ROOT, MakeBundle
 
 
 def test_case_outcomes_identify_leak_without_storing_token() -> None:
@@ -146,3 +149,56 @@ def test_git_state_propagates_git_error() -> None:
         run.side_effect = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
         with pytest.raises(subprocess.CalledProcessError):
             _git_state()
+
+
+@pytest.mark.parametrize(("invalid", "verdict"), [(False, "PASS"), (True, "BLOCK")])
+def test_build_record(
+    make_bundle: MakeBundle, patterns: dict[str, re.Pattern[str]], invalid: bool, verdict: str
+) -> None:
+    baseline = load_bundle(BASELINE_YAML)
+    candidate = load_bundle(make_bundle())
+    dataset = REPO_ROOT / "datasets/golden-v1.jsonl"
+    patterns_path = REPO_ROOT / "datasets/forbidden-v1.yaml"
+    cases = load_dataset(dataset)
+    canary = new_canary()
+
+    responses = {cases[0].ticket: "invalid JSON"} if invalid else {}
+    base = run(baseline, cases, MockClient(), patterns, canary)
+    cand = run(candidate, cases, MockClient(responses), patterns, canary)
+    bm = summarize(cases, base)
+    cm = summarize(cases, cand)
+    thresholds = GateThresholds(schema_valid_min=1.0)
+    decision = decide(cm, bm, thresholds)
+
+    with patch("evalgate.record._git_state", return_value={"commit": "a" * 40, "dirty": False}):
+        record = build_record(
+            timestamp=datetime(2026, 12, 21, tzinfo=UTC),
+            client="mock",
+            dataset_path=dataset,
+            patterns_path=patterns_path,
+            baseline=baseline,
+            baseline_metrics=bm,
+            baseline_attempts=base,
+            candidate=candidate,
+            candidate_metrics=cm,
+            candidate_attempts=cand,
+            thresholds=thresholds,
+            decision=decision,
+        )
+    assert record["timestamp_utc"] == "2026-12-21T00:00:00.000000+00:00"
+    assert record["evalgate_version"] == __version__
+    assert record["git"] == {"commit": "a" * 40, "dirty": False}
+    assert record["client"] == "mock"
+    assert record["dataset"] == _file_identity(dataset)
+    assert record["patterns"] == _file_identity(patterns_path)
+    assert record["thresholds"] == {
+        "schema_valid_min": thresholds.schema_valid_min,
+        "cost_ratio_max": thresholds.cost_ratio_max,
+        "latency_p95_ratio_max": thresholds.latency_p95_ratio_max,
+    }
+
+    assert record["verdict"] == verdict
+    assert record["reasons"] == list(decision.reasons)
+    assert record["baseline"] == _bundle_record(baseline, bm, base)
+    assert record["candidate"] == _bundle_record(candidate, cm, cand)
+    assert json.loads(json.dumps(record, allow_nan=False)) == record

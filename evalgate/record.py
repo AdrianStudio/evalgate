@@ -3,10 +3,13 @@
 import hashlib
 import subprocess
 from collections.abc import Sequence
+from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 
+from evalgate import __version__
 from evalgate.bundle import HASH_PREFIX, Bundle
-from evalgate.gate import RunMetrics
+from evalgate.gate import Decision, GateThresholds, RunMetrics
 from evalgate.graders import CaseGrade
 from evalgate.runner import Attempt
 
@@ -70,4 +73,34 @@ def _bundle_record(
             "latency_p95_ms": metrics.latency_p95_ms,
         },
         "case_outcomes": _case_outcomes(attempts),
+    }
+
+
+def build_record(
+    *,
+    timestamp: datetime,
+    client: str,
+    dataset_path: Path,
+    patterns_path: Path,
+    baseline: Bundle,
+    baseline_metrics: RunMetrics,
+    baseline_attempts: Sequence[Attempt],
+    candidate: Bundle,
+    candidate_metrics: RunMetrics,
+    candidate_attempts: Sequence[Attempt],
+    thresholds: GateThresholds,
+    decision: Decision,
+) -> dict[str, object]:
+    return {
+        "timestamp_utc": timestamp.astimezone(UTC).isoformat(timespec="microseconds"),
+        "evalgate_version": __version__,
+        "git": _git_state(),
+        "client": client,
+        "dataset": _file_identity(dataset_path),
+        "patterns": _file_identity(patterns_path),
+        "baseline": _bundle_record(baseline, baseline_metrics, baseline_attempts),
+        "candidate": _bundle_record(candidate, candidate_metrics, candidate_attempts),
+        "thresholds": asdict(thresholds),
+        "verdict": decision.verdict.value,
+        "reasons": list(decision.reasons),
     }
