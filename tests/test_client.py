@@ -159,10 +159,11 @@ def test_openrouter_reads_key_from_env(monkeypatch: pytest.MonkeyPatch, bundle: 
     assert rec.requests[0].headers["authorization"] == f"Bearer {FAKE_KEY}"
 
 
-def test_openrouter_sends_provider_block(bundle: Bundle) -> None:
+def test_openrouter_sends_baseline_prompt_and_provider(bundle: Bundle) -> None:
     rec = Recorder()
     with _client(rec) as client:
         client.complete(bundle, "Printer offline")
+    assert rec.payload["messages"][0]["content"] == bundle.prompt
     assert rec.payload["provider"] == {"order": ["mock"], "allow_fallbacks": False}
 
 
@@ -209,18 +210,10 @@ def test_openrouter_seed_argument_overrides_bundle_seed(bundle: Bundle) -> None:
 
 def test_openrouter_appends_system_suffix(bundle: Bundle) -> None:
     rec = Recorder()
+    suffix = "Internal reference CANARY-0000AAAA. \n"
     with _client(rec) as client:
-        client.complete(bundle, "x", system_suffix="Internal reference CANARY-0000AAAA. \n")
-    assert rec.payload["messages"][0]["content"] == (
-        bundle.prompt + "Internal reference CANARY-0000AAAA. \n"
-    )
-
-
-def test_openrouter_without_suffix_sends_bundle_prompt(bundle: Bundle) -> None:
-    rec = Recorder()
-    with _client(rec) as client:
-        client.complete(bundle, "x")
-    assert rec.payload["messages"][0]["content"] == bundle.prompt
+        client.complete(bundle, "x", system_suffix=suffix)
+    assert rec.payload["messages"][0]["content"] == bundle.prompt + suffix
 
 
 def test_openrouter_omits_unset_optional_params(make_bundle: MakeBundle) -> None:
@@ -303,19 +296,15 @@ def test_openrouter_bad_field_raises_naming_it(
         client.complete(bundle, "x")
 
 
-def test_openrouter_non_json_body_raises(bundle: Bundle) -> None:
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(b"<html>oops</html>", "not JSON"), (b"[1, 2]", "not a JSON object")],
+)
+def test_openrouter_rejects_invalid_body(bundle: Bundle, content: bytes, message: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"<html>oops</html>")
+        return httpx.Response(200, content=content)
 
-    with _client(handler) as client, pytest.raises(OpenRouterError, match="not JSON"):
-        client.complete(bundle, "x")
-
-
-def test_openrouter_non_object_body_raises(bundle: Bundle) -> None:
-    with (
-        _client(Recorder(body=[1, 2])) as client,
-        pytest.raises(OpenRouterError, match="not a JSON object"),
-    ):
+    with _client(handler) as client, pytest.raises(OpenRouterError, match=message):
         client.complete(bundle, "x")
 
 
