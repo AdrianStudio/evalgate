@@ -50,18 +50,6 @@ class Bundle:
     def short_hash(self) -> str:
         return self.hash.removeprefix(HASH_PREFIX)[:SHORT_HASH_LEN]
 
-    @property
-    def name(self) -> str:
-        return self.spec.name
-
-    @property
-    def version(self) -> str:
-        return self.spec.version
-
-    @property
-    def model(self) -> str:
-        return self.spec.model
-
 
 def load_bundle(path: str | Path) -> Bundle:
     """Read a bundle YAML, validate it and read its prompt file.
@@ -103,8 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     bundle = load_bundle(args.yaml)
-    print(f"name:    {bundle.name}")
-    print(f"version: {bundle.version}")
+    print(f"name:    {bundle.spec.name}")
+    print(f"version: {bundle.spec.version}")
     print(f"hash:    {bundle.hash}")
     return 0
 

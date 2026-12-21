@@ -78,7 +78,7 @@ def test_mock_completion_fields(bundle: Bundle) -> None:
     result = MockClient().complete(bundle, "hello")
     assert isinstance(result, Completion)
     assert result.cost_credits == 0.0
-    assert result.model == bundle.model
+    assert result.model == bundle.spec.model
     assert result.provider == "mock"
     assert result.input_tokens > 0
     assert result.output_tokens > 0
@@ -180,7 +180,7 @@ def test_openrouter_sends_exact_payload(make_bundle: MakeBundle) -> None:
     assert str(req.url) == "https://openrouter.ai/api/v1/chat/completions"
     # Exact match also proves the deprecated `usage: {include: true}` is not sent.
     assert rec.payload == {
-        "model": b.model,
+        "model": b.spec.model,
         "messages": [
             {"role": "system", "content": b.prompt},
             {"role": "user", "content": "Outlook will not open"},

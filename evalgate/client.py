@@ -109,7 +109,7 @@ class MockClient:
             cost_credits=self.cost_per_call,
             input_tokens=_approx_tokens(bundle.prompt + system_suffix + user_message),
             output_tokens=_approx_tokens(text),
-            model=bundle.model,
+            model=bundle.spec.model,
             provider="mock",
         )
 
@@ -169,7 +169,7 @@ class OpenRouterClient:
     ) -> dict[str, Any]:
         params = bundle.spec.params
         payload: dict[str, Any] = {
-            "model": bundle.model,
+            "model": bundle.spec.model,
             "messages": [
                 {"role": "system", "content": bundle.prompt + system_suffix},
                 {"role": "user", "content": user_message},

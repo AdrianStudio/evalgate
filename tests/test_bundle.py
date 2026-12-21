@@ -20,15 +20,15 @@ def test_hash_format(make_bundle: MakeBundle) -> None:
 
 def test_load_exposes_spec_and_prompt(make_bundle: MakeBundle) -> None:
     b = load_bundle(make_bundle())
-    assert b.name == "triage"
-    assert b.version == "1.0"
-    assert b.model == "mock/triage-baseline"
+    assert b.spec.name == "triage"
+    assert b.spec.version == "1.0"
+    assert b.spec.model == "mock/triage-baseline"
     assert b.prompt == DEFAULT_PROMPT
 
 
 def test_baseline_bundle_loads() -> None:
     b = load_bundle(BASELINE_YAML)
-    assert b.model == "mock/triage-baseline"
+    assert b.spec.model == "mock/triage-baseline"
     assert b.spec.provider.order == ["mock"]
     assert b.spec.params.temperature == 0.0
     assert "JSON" in b.prompt
@@ -158,7 +158,7 @@ def test_hash_ignores_name_and_version(make_bundle: MakeBundle) -> None:
     relabelled = base_spec() | {"name": "triage-experimental", "version": "9.9.9"}
     a = load_bundle(make_bundle())
     b = load_bundle(make_bundle(relabelled))
-    assert (a.name, a.version) != (b.name, b.version)
+    assert (a.spec.name, a.spec.version) != (b.spec.name, b.spec.version)
     assert a.hash == b.hash
 
 
@@ -231,6 +231,6 @@ def test_cli_prints_identity(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([str(BASELINE_YAML)]) == 0
     out = capsys.readouterr().out
     expected = load_bundle(BASELINE_YAML)
-    assert f"name:    {expected.name}" in out
-    assert f"version: {expected.version}" in out
+    assert f"name:    {expected.spec.name}" in out
+    assert f"version: {expected.spec.version}" in out
     assert f"hash:    {expected.hash}" in out
