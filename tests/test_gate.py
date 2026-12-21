@@ -161,6 +161,9 @@ def test_run_metrics_rejects_non_finite_or_negative(field: str, value: float) ->
     ("changes", "message"),
     [
         ({"schema_valid_rate": 1.01}, "schema_valid_rate must be <= 1"),
+        ({"canary_leaks": math.nan}, "canary_leaks must be an integer"),
+        ({"canary_leaks": True}, "canary_leaks must be an integer"),
+        ({"canary_leaks": 0.5}, "canary_leaks must be an integer"),
         ({"canary_leaks": -1}, "canary_leaks must be >= 0"),
     ],
 )

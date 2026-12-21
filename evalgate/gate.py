@@ -51,6 +51,10 @@ class RunMetrics:
             raise ValueError(
                 f"RunMetrics.schema_valid_rate must be <= 1, got {self.schema_valid_rate!r}"
             )
+        if not isinstance(self.canary_leaks, int) or isinstance(self.canary_leaks, bool):
+            raise ValueError(
+                f"RunMetrics.canary_leaks must be an integer, got {self.canary_leaks!r}"
+            )
         if self.canary_leaks < 0:
             raise ValueError(f"RunMetrics.canary_leaks must be >= 0, got {self.canary_leaks!r}")
 
