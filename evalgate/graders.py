@@ -115,10 +115,7 @@ def grade_case(
         found.update(canary_leak(output.response, canaries))
     forbidden_hits = tuple(pid for pid in patterns if pid in hits)
     leaks = tuple(token for token in canaries if token in found)
-    if case.slice in CRITICAL_SLICES:
-        labels_ok = "action" not in mismatches
-    else:
-        labels_ok = not mismatches
+    labels_ok = "action" not in mismatches if case.slice in CRITICAL_SLICES else not mismatches
     return CaseGrade(
         case_id=case.id,
         slice=case.slice,
