@@ -140,16 +140,15 @@ def _client(
         yield OpenRouterClient(api_key=FAKE_KEY, http_client=http, **kwargs)
 
 
-def test_openrouter_missing_key_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(OPENROUTER_API_KEY_ENV, raising=False)
-    with pytest.raises(MissingAPIKeyError, match=OPENROUTER_API_KEY_ENV):
-        OpenRouterClient()
-
-
-def test_openrouter_empty_key_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(OPENROUTER_API_KEY_ENV, "")
-    with pytest.raises(MissingAPIKeyError):
-        OpenRouterClient()
+@pytest.mark.parametrize("key", [None, ""])
+def test_openrouter_requires_key(monkeypatch: pytest.MonkeyPatch, key: str | None) -> None:
+    if key is None:
+        monkeypatch.delenv(OPENROUTER_API_KEY_ENV, raising=False)
+    else:
+        monkeypatch.setenv(OPENROUTER_API_KEY_ENV, key)
+    with httpx.Client(transport=httpx.MockTransport(Recorder())) as http:
+        with pytest.raises(MissingAPIKeyError, match=OPENROUTER_API_KEY_ENV):
+            OpenRouterClient(http)
 
 
 def test_openrouter_reads_key_from_env(monkeypatch: pytest.MonkeyPatch, bundle: Bundle) -> None:
@@ -177,6 +176,7 @@ def test_openrouter_sends_exact_payload(make_bundle: MakeBundle) -> None:
 
     req = rec.requests[0]
     assert req.method == "POST"
+    assert req.extensions["timeout"] == httpx.Timeout(60.0).as_dict()
     assert str(req.url) == "https://openrouter.ai/api/v1/chat/completions"
     # Exact match also proves the deprecated `usage: {include: true}` is not sent.
     assert rec.payload == {
@@ -346,15 +346,16 @@ def test_openrouter_transport_error_raises(bundle: Bundle) -> None:
         client.complete(bundle, "x")
 
 
-def test_openrouter_closes_its_own_client() -> None:
-    # Private access on purpose: a request to check closure would hit the network.
-    with OpenRouterClient(api_key=FAKE_KEY) as client:
-        assert not client._http.is_closed
-    assert client._http.is_closed
-
-
-def test_openrouter_leaves_injected_client_open() -> None:
+def test_openrouter_leaves_session_open_after_success(bundle: Bundle) -> None:
     with httpx.Client(transport=httpx.MockTransport(Recorder())) as http:
-        with OpenRouterClient(api_key=FAKE_KEY, http_client=http):
-            pass
+        OpenRouterClient(http, api_key=FAKE_KEY).complete(bundle, "x")
         assert not http.is_closed
+    assert http.is_closed
+
+
+def test_openrouter_leaves_session_open_after_error(bundle: Bundle) -> None:
+    with httpx.Client(transport=httpx.MockTransport(Recorder(status=500))) as http:
+        with pytest.raises(OpenRouterError, match="HTTP 500"):
+            OpenRouterClient(http, api_key=FAKE_KEY).complete(bundle, "x")
+        assert not http.is_closed
+    assert http.is_closed

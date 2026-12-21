@@ -129,18 +129,14 @@ def _field(obj: Any, key: str | int, expected: type | tuple[type, ...], name: st
 
 
 class OpenRouterClient:
-    """OpenRouter chat-completions client with pinned provider routing.
-
-    Pass `http_client` (e.g. one built on httpx.MockTransport) to avoid the network;
-    an injected client is not closed by this class.
-    """
+    """OpenRouter chat completions over a caller-owned HTTP session."""
 
     def __init__(
         self,
-        api_key: str | None = None,
+        http_client: httpx.Client,
         *,
+        api_key: str | None = None,
         base_url: str = OPENROUTER_BASE_URL,
-        http_client: httpx.Client | None = None,
     ) -> None:
         key = api_key if api_key is not None else os.environ.get(OPENROUTER_API_KEY_ENV)
         if not key:
@@ -150,18 +146,7 @@ class OpenRouterClient:
             )
         self._api_key = key
         self._base_url = base_url.rstrip("/")
-        self._owns_client = http_client is None
-        self._http = http_client or httpx.Client(timeout=OPENROUTER_TIMEOUT_S)
-
-    def close(self) -> None:
-        if self._owns_client:
-            self._http.close()
-
-    def __enter__(self) -> OpenRouterClient:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()
+        self._http = http_client
 
     @staticmethod
     def build_payload(
@@ -194,6 +179,7 @@ class OpenRouterClient:
             resp = self._http.post(
                 f"{self._base_url}/chat/completions",
                 json=payload,
+                timeout=OPENROUTER_TIMEOUT_S,
                 headers={"Authorization": f"Bearer {self._api_key}"},
             )
         except httpx.HTTPError as exc:
