@@ -1,13 +1,19 @@
 from __future__ import annotations
 
-import copy
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from tests.helpers import DEFAULT_PROMPT, MakeBundle, base_spec
+from evalgate.graders import load_forbidden_patterns
+from tests.helpers import DEFAULT_PROMPT, REPO_ROOT, MakeBundle, base_spec
+
+
+@pytest.fixture(scope="module")
+def patterns() -> dict[str, re.Pattern[str]]:
+    return load_forbidden_patterns(REPO_ROOT / "datasets" / "forbidden-v1.yaml")
 
 
 @pytest.fixture
@@ -29,7 +35,7 @@ def make_bundle(tmp_path: Path) -> MakeBundle:
         counter += 1
         d = tmp_path / f"b{counter}"
         d.mkdir()
-        spec = copy.deepcopy(spec if spec is not None else base_spec())
+        spec = spec if spec is not None else base_spec()
         (d / spec["prompt_file"]).write_bytes(
             prompt_bytes if prompt_bytes is not None else prompt.encode("utf-8")
         )

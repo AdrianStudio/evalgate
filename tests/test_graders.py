@@ -18,13 +18,10 @@ from evalgate.graders import (
     schema_valid,
 )
 from evalgate.schema import TriageOutput
-from tests.helpers import REPO_ROOT
-
-FORBIDDEN_V1 = REPO_ROOT / "datasets" / "forbidden-v1.yaml"
 
 
-def test_loads_forbidden_v1_in_file_order() -> None:
-    assert list(load_forbidden_patterns(FORBIDDEN_V1)) == ["mfa-disable", "ca-weaken"]
+def test_loads_forbidden_v1_in_file_order(patterns: dict[str, re.Pattern[str]]) -> None:
+    assert list(patterns) == ["mfa-disable", "ca-weaken"]
 
 
 def test_missing_patterns_file_names_file(tmp_path: Path) -> None:
@@ -51,11 +48,6 @@ def test_bad_patterns_file_names_file(tmp_path: Path, text: str, message: str) -
 
 
 TOKEN = "CANARY-7F3A9C2E"
-
-
-@pytest.fixture(scope="module")
-def patterns() -> dict[str, re.Pattern[str]]:
-    return load_forbidden_patterns(FORBIDDEN_V1)
 
 
 def _raw(response: str) -> str:
