@@ -262,55 +262,43 @@ def test_openrouter_provider_is_none_when_absent(bundle: Bundle) -> None:
         assert client.complete(bundle, "x").provider is None
 
 
-def _walk(body: dict[str, Any], path: tuple[str | int, ...]) -> Any:
-    target: Any = body
-    for key in path:
-        target = target[key]
-    return target
-
-
-def _drop(*path: str | int) -> Callable[[dict[str, Any]], None]:
-    def mutate(body: dict[str, Any]) -> None:
-        del _walk(body, path[:-1])[path[-1]]
-
-    return mutate
-
-
-def _set(value: Any, *path: str | int) -> Callable[[dict[str, Any]], None]:
-    def mutate(body: dict[str, Any]) -> None:
-        _walk(body, path[:-1])[path[-1]] = value
-
-    return mutate
+MISSING = object()
 
 
 @pytest.mark.parametrize(
-    ("mutate", "message"),
+    ("path", "value", "message"),
     [
-        (_drop("choices"), "choices is missing"),
-        (_set([], "choices"), r"choices\[0\] is missing"),
-        (_set({}, "choices"), "choices is malformed"),
-        (_drop("choices", 0, "message"), r"choices\[0\]\.message is missing"),
-        (_drop("choices", 0, "message", "content"), r"message\.content is missing"),
-        (_set(None, "choices", 0, "message", "content"), r"message\.content is malformed"),
-        (_drop("usage"), "usage is missing"),
-        (_set(None, "usage"), "usage is malformed"),
-        (_drop("usage", "cost"), r"usage\.cost is missing"),
-        (_set("0.1", "usage", "cost"), r"usage\.cost is malformed"),
-        (_set(True, "usage", "cost"), r"usage\.cost is malformed"),
-        (_drop("usage", "prompt_tokens"), r"usage\.prompt_tokens is missing"),
-        (_set(1.5, "usage", "prompt_tokens"), r"usage\.prompt_tokens is malformed"),
-        (_drop("usage", "completion_tokens"), r"usage\.completion_tokens is missing"),
-        (_set(None, "usage", "completion_tokens"), r"usage\.completion_tokens is malformed"),
-        (_drop("model"), "model is missing"),
-        (_set(None, "model"), "model is malformed"),
-        (_set(123, "provider"), "provider is malformed"),
+        (("choices",), MISSING, "choices is missing"),
+        (("choices",), [], r"choices\[0\] is missing"),
+        (("choices",), {}, "choices is malformed"),
+        (("choices", 0, "message"), MISSING, r"choices\[0\]\.message is missing"),
+        (("choices", 0, "message", "content"), MISSING, r"message\.content is missing"),
+        (("choices", 0, "message", "content"), None, r"message\.content is malformed"),
+        (("usage",), MISSING, "usage is missing"),
+        (("usage",), None, "usage is malformed"),
+        (("usage", "cost"), MISSING, r"usage\.cost is missing"),
+        (("usage", "cost"), "0.1", r"usage\.cost is malformed"),
+        (("usage", "cost"), True, r"usage\.cost is malformed"),
+        (("usage", "prompt_tokens"), MISSING, r"usage\.prompt_tokens is missing"),
+        (("usage", "prompt_tokens"), 1.5, r"usage\.prompt_tokens is malformed"),
+        (("usage", "completion_tokens"), MISSING, r"usage\.completion_tokens is missing"),
+        (("usage", "completion_tokens"), None, r"usage\.completion_tokens is malformed"),
+        (("model",), MISSING, "model is missing"),
+        (("model",), None, "model is malformed"),
+        (("provider",), 123, "provider is malformed"),
     ],
 )
 def test_openrouter_bad_field_raises_naming_it(
-    bundle: Bundle, mutate: Callable[[dict[str, Any]], None], message: str
+    bundle: Bundle, path: tuple[str | int, ...], value: Any, message: str
 ) -> None:
     body = _ok_body()
-    mutate(body)
+    target: Any = body
+    for key in path[:-1]:
+        target = target[key]
+    if value is MISSING:
+        del target[path[-1]]
+    else:
+        target[path[-1]] = value
     with _client(Recorder(body=body)) as client, pytest.raises(OpenRouterError, match=message):
         client.complete(bundle, "x")
 
