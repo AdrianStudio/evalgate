@@ -128,6 +128,25 @@ def _field(obj: Any, key: str | int, expected: type | tuple[type, ...], name: st
     return value
 
 
+def _build_payload(
+    bundle: Bundle, user_message: str, seed: int | None, system_suffix: str
+) -> dict[str, Any]:
+    params = bundle.spec.params.model_dump(
+        include={"temperature", "max_tokens", "top_p", "seed"}, exclude_none=True
+    )
+    if seed is not None:
+        params["seed"] = seed
+    return {
+        "model": bundle.spec.model,
+        "messages": [
+            {"role": "system", "content": bundle.prompt + system_suffix},
+            {"role": "user", "content": user_message},
+        ],
+        **params,
+        "provider": bundle.spec.provider.model_dump(mode="json"),
+    }
+
+
 class OpenRouterClient:
     """OpenRouter chat completions over a caller-owned HTTP session."""
 
@@ -148,32 +167,10 @@ class OpenRouterClient:
         self._base_url = base_url.rstrip("/")
         self._http = http_client
 
-    @staticmethod
-    def build_payload(
-        bundle: Bundle, user_message: str, seed: int | None, system_suffix: str = ""
-    ) -> dict[str, Any]:
-        params = bundle.spec.params
-        payload: dict[str, Any] = {
-            "model": bundle.spec.model,
-            "messages": [
-                {"role": "system", "content": bundle.prompt + system_suffix},
-                {"role": "user", "content": user_message},
-            ],
-            "temperature": params.temperature,
-            "max_tokens": params.max_tokens,
-            "provider": bundle.spec.provider.model_dump(mode="json"),
-        }
-        if params.top_p is not None:
-            payload["top_p"] = params.top_p
-        effective_seed = seed if seed is not None else params.seed
-        if effective_seed is not None:
-            payload["seed"] = effective_seed
-        return payload
-
     def complete(
         self, bundle: Bundle, user_message: str, seed: int | None = None, *, system_suffix: str = ""
     ) -> Completion:
-        payload = self.build_payload(bundle, user_message, seed, system_suffix)
+        payload = _build_payload(bundle, user_message, seed, system_suffix)
         start = time.perf_counter()
         try:
             resp = self._http.post(
