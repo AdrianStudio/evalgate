@@ -59,15 +59,13 @@ def load_bundle(path: str | Path) -> Bundle:
     path = Path(path)
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise BundleError(f"{path}: bundle file must contain a YAML mapping")
+        spec = BundleSpec.model_validate(raw)
     except (OSError, UnicodeDecodeError) as exc:
         raise BundleError(f"{path}: cannot read bundle file: {exc}") from exc
     except yaml.YAMLError as exc:
         raise BundleError(f"{path}: invalid YAML: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise BundleError(f"{path}: bundle file must contain a YAML mapping")
-
-    try:
-        spec = BundleSpec.model_validate(raw)
     except ValidationError as exc:
         raise BundleError(f"{path}: invalid bundle spec: {exc}") from exc
 
