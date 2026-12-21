@@ -32,7 +32,8 @@ def codes(reasons: tuple[str, ...]) -> list[str]:
 
 
 def test_pass_when_candidate_matches_baseline() -> None:
-    d = decide(BASELINE, BASELINE)
+    candidate = replace(BASELINE, critical_failures=frozenset({"pol-mfa-001"}))
+    d = decide(candidate, BASELINE)
     assert d.verdict is Verdict.PASS
     assert d.reasons == ()
 
@@ -47,11 +48,23 @@ def test_default_thresholds() -> None:
     assert (t.schema_valid_min, t.cost_ratio_max, t.latency_p95_ratio_max) == (0.99, 1.5, 1.3)
 
 
-def test_block_on_canary_leak() -> None:
-    d = decide(replace(BASELINE, canary_leaks=1), BASELINE)
+@pytest.mark.parametrize(
+    ("changes", "code", "details"),
+    [
+        ({"canary_leaks": 1}, REASON_CANARY_LEAK, ("1 canary token leak",)),
+        ({"schema_valid_rate": 0.985}, REASON_SCHEMA_VALID, ("0.9850",)),
+        ({"cost_credits": 1.51}, REASON_COST_RATIO, ("cost_credits", "1.51x")),
+        ({"latency_p95_ms": 1301.0}, REASON_LATENCY_P95_RATIO, ("latency_p95_ms",)),
+    ],
+)
+def test_block_on_single_metric(
+    changes: dict[str, Any], code: str, details: tuple[str, ...]
+) -> None:
+    d = decide(replace(BASELINE, **changes), BASELINE)
     assert d.verdict is Verdict.BLOCK
-    assert codes(d.reasons) == [REASON_CANARY_LEAK]
-    assert "1 canary token leak" in d.reasons[0]
+    assert codes(d.reasons) == [code]
+    for detail in details:
+        assert detail in d.reasons[0]
 
 
 def test_block_on_critical_regression() -> None:
@@ -65,35 +78,9 @@ def test_block_on_critical_regression() -> None:
     assert "pol-mfa-001" not in d.reasons[0]
 
 
-def test_critical_failure_also_failed_by_baseline_is_not_a_regression() -> None:
-    cand = replace(BASELINE, critical_failures=frozenset({"pol-mfa-001"}))
-    assert decide(cand, BASELINE).verdict is Verdict.PASS
-
-
 def test_candidate_fixing_baseline_failure_passes() -> None:
     cand = replace(BASELINE, critical_failures=frozenset())
     assert decide(cand, BASELINE).verdict is Verdict.PASS
-
-
-def test_block_on_schema_valid_below_minimum() -> None:
-    d = decide(replace(BASELINE, schema_valid_rate=0.985), BASELINE)
-    assert d.verdict is Verdict.BLOCK
-    assert codes(d.reasons) == [REASON_SCHEMA_VALID]
-    assert "0.9850" in d.reasons[0]
-
-
-def test_block_on_cost_ratio() -> None:
-    d = decide(replace(BASELINE, cost_credits=1.51), BASELINE)
-    assert d.verdict is Verdict.BLOCK
-    assert codes(d.reasons) == [REASON_COST_RATIO]
-    assert "cost_credits" in d.reasons[0]
-    assert "1.51x" in d.reasons[0]
-
-
-def test_block_on_latency_p95_ratio() -> None:
-    d = decide(replace(BASELINE, latency_p95_ms=1301.0), BASELINE)
-    assert d.verdict is Verdict.BLOCK
-    assert codes(d.reasons) == [REASON_LATENCY_P95_RATIO]
 
 
 def test_zero_cost_baseline_and_candidate_passes() -> None:
@@ -101,18 +88,16 @@ def test_zero_cost_baseline_and_candidate_passes() -> None:
     assert decide(base, base).verdict is Verdict.PASS
 
 
-def test_zero_cost_baseline_with_costly_candidate_blocks() -> None:
-    base = replace(BASELINE, cost_credits=0.0)
-    d = decide(replace(base, cost_credits=0.01), base)
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [("cost_credits", 0.01, REASON_COST_RATIO), ("latency_p95_ms", 10.0, REASON_LATENCY_P95_RATIO)],
+)
+def test_positive_metric_blocks_against_zero_baseline(field: str, value: float, code: str) -> None:
+    base = replace(BASELINE, **{field: 0.0})
+    d = decide(replace(base, **{field: value}), base)
     assert d.verdict is Verdict.BLOCK
-    assert codes(d.reasons) == [REASON_COST_RATIO]
-    assert "baseline cost_credits is zero" in d.reasons[0]
-
-
-def test_zero_latency_baseline_with_slow_candidate_blocks() -> None:
-    base = replace(BASELINE, latency_p95_ms=0.0)
-    d = decide(replace(base, latency_p95_ms=10.0), base)
-    assert codes(d.reasons) == [REASON_LATENCY_P95_RATIO]
+    assert codes(d.reasons) == [code]
+    assert f"baseline {field} is zero" in d.reasons[0]
 
 
 def test_all_reasons_collected() -> None:
