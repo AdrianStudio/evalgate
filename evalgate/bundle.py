@@ -27,10 +27,6 @@ class BundleError(ValueError):
     """Raised when a bundle file or its prompt cannot be loaded. Names the file."""
 
 
-def normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
 def canonical_payload(spec: BundleSpec, prompt: str) -> dict[str, Any]:
     """The exact structure that is hashed. Excludes name, version and prompt_file.
 
@@ -102,10 +98,7 @@ def load_bundle(path: str | Path) -> Bundle:
         raise BundleError(f"{path}: prompt_file must be a relative path, got {prompt_rel}")
     prompt_path = path.parent / prompt_rel
     try:
-        # utf-8-sig drops a BOM that Windows editors add, so it never reaches the hash or
-        # the model. newline="" disables Python's newline translation; we normalize here.
-        with prompt_path.open(encoding="utf-8-sig", newline="") as fh:
-            prompt = normalize_newlines(fh.read())
+        prompt = prompt_path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise BundleError(f"{path}: cannot read prompt file {prompt_path}: {exc}") from exc
 
