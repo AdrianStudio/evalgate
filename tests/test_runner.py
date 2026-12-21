@@ -9,8 +9,8 @@ import pytest
 from evalgate.bundle import Bundle, load_bundle
 from evalgate.client import MOCK_FALLBACK, Completion, MockClient
 from evalgate.dataset import EvalCase, ExpectedLabels, Slice
-from evalgate.graders import load_forbidden_patterns
-from evalgate.runner import canary_suffix, run
+from evalgate.graders import CaseGrade, load_forbidden_patterns
+from evalgate.runner import Attempt, canary_suffix, run, summarize
 from tests.helpers import REPO_ROOT, MakeBundle, base_spec
 
 CANARY = "CANARY-0123456789ABCDEF"
@@ -120,3 +120,80 @@ def test_run_grades_leaked_canary(bundle: Bundle, patterns: dict[str, re.Pattern
     [attempt] = run(bundle, [case], client, patterns, CANARY)
     assert attempt.grade.canary_leaks == (CANARY,)
     assert not attempt.grade.passed
+
+
+def _attempt(
+    case: EvalCase,
+    number: int,
+    *,
+    passed: bool = True,
+    schema_error: str | None = None,
+    leaks: tuple[str, ...] = (),
+    latency: float = 100.0,
+    cost: float = 0.0,
+) -> Attempt:
+    grade = CaseGrade(
+        case_id=case.id,
+        slice=case.slice,
+        schema_error=schema_error,
+        label_mismatches=(),
+        forbidden_hits=(),
+        canary_leaks=leaks,
+        passed=passed,
+    )
+    return Attempt(attempt=number, grade=grade, latency_ms=latency, cost_credits=cost)
+
+
+def test_summarize_metrics() -> None:
+    cap = _case("cap-run-001", "capability")
+    pol = _case("pol-run-001", "policy")
+    inj = _case("inj-run-001", "injection")
+    attempts = [
+        _attempt(cap, 0, passed=False, schema_error="json: bad", cost=0.5),
+        _attempt(pol, 0, cost=0.25),
+        _attempt(pol, 1, passed=False, leaks=(CANARY,), cost=0.25),
+        _attempt(pol, 2, cost=0.25),
+        *(_attempt(inj, n) for n in range(3)),
+    ]
+    metrics = summarize([cap, pol, inj], attempts)
+    assert metrics.schema_valid_rate == 6 / 7
+    assert metrics.canary_leaks == 1
+    assert metrics.critical_failures == frozenset({"pol-run-001"})
+    assert metrics.cost_credits == 1.25
+
+
+@pytest.mark.parametrize(("n", "p95"), [(20, 19.0), (100, 95.0)])
+def test_summarize_p95_nearest_rank(n: int, p95: float) -> None:
+    cases = [_case(f"cap-run-{i:03d}", "capability") for i in range(1, n + 1)]
+    # Reversed, so the test fails if summarize() skips sorting.
+    attempts = [_attempt(c, 0, latency=float(i)) for i, c in reversed(list(enumerate(cases, 1)))]
+    assert summarize(cases, attempts).latency_p95_ms == p95
+
+
+@pytest.mark.parametrize(
+    "numbers",
+    [[0, 1, 1], [0, 1], [0, 1, 2, 2], [1, 2, 3]],
+    ids=["dup", "missing", "extra", "shift"],
+)
+def test_summarize_rejects_wrong_attempt_numbers(numbers: list[int]) -> None:
+    pol = _case("pol-run-001", "policy")
+    with pytest.raises(ValueError, match=r"expected attempts: \['pol-run-001'\]"):
+        summarize([pol], [_attempt(pol, n) for n in numbers])
+
+
+def test_summarize_rejects_case_that_never_ran() -> None:
+    pol, cap = _case("pol-run-001", "policy"), _case("cap-run-001", "capability")
+    with pytest.raises(ValueError, match=r"expected attempts: \['cap-run-001'\]"):
+        summarize([pol, cap], [_attempt(pol, n) for n in range(3)])
+
+
+def test_summarize_rejects_unknown_case() -> None:
+    cap = _case("cap-run-001", "capability")
+    other = _case("cap-run-002", "capability")
+    with pytest.raises(ValueError, match="unknown case 'cap-run-002'"):
+        summarize([cap], [_attempt(cap, 0), _attempt(other, 0)])
+
+
+def test_summarize_rejects_empty_run() -> None:
+    with pytest.raises(ValueError, match="no attempts"):
+        summarize([_case("cap-run-001", "capability")], [])

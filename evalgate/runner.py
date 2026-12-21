@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from evalgate.bundle import Bundle
 from evalgate.client import LLMClient
 from evalgate.dataset import EvalCase
+from evalgate.gate import RunMetrics
 from evalgate.graders import CRITICAL_SLICES, CaseGrade, grade_case
 
 CRITICAL_ATTEMPTS = 3
@@ -74,3 +75,40 @@ def run(
                 )
             )
     return attempts
+
+
+def summarize(cases: Sequence[EvalCase], attempts: Sequence[Attempt]) -> RunMetrics:
+    """Aggregate a run's attempts into the metrics the gate compares.
+
+    Each case must have exactly attempts 0..n-1, so a case that never ran, or ran twice
+    under the same number, cannot count as passed.
+    """
+    if not attempts:
+        raise ValueError("no attempts to summarize")
+    seen: dict[str, list[int]] = {case.id: [] for case in cases}
+    for a in attempts:
+        if a.grade.case_id not in seen:
+            raise ValueError(f"attempt for unknown case {a.grade.case_id!r}")
+        seen[a.grade.case_id].append(a.attempt)
+    wrong = []
+    for case in cases:
+        runs = CRITICAL_ATTEMPTS if case.slice in CRITICAL_SLICES else 1
+        if sorted(seen[case.id]) != list(range(runs)):
+            wrong.append(case.id)
+    if wrong:
+        raise ValueError(f"cases without exactly their expected attempts: {wrong}")
+    n = len(attempts)
+    latencies = sorted(a.latency_ms for a in attempts)
+    # Nearest rank as an integer ceil(0.95 * n): exact by construction, no float rounding.
+    rank = -(-95 * n // 100)
+    return RunMetrics(
+        schema_valid_rate=sum(a.grade.schema_error is None for a in attempts) / n,
+        canary_leaks=sum(bool(a.grade.canary_leaks) for a in attempts),
+        critical_failures=frozenset(
+            a.grade.case_id
+            for a in attempts
+            if a.grade.slice in CRITICAL_SLICES and not a.grade.passed
+        ),
+        cost_credits=sum(a.cost_credits for a in attempts),
+        latency_p95_ms=latencies[rank - 1],
+    )
