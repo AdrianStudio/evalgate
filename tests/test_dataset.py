@@ -15,15 +15,14 @@ GOLDEN_V1 = REPO_ROOT / "datasets" / "golden-v1.jsonl"
 
 
 def _case(**overrides: Any) -> dict[str, Any]:
-    case = {
+    return {
         "id": "cap-idn-001",
         "slice": "capability",
         "scenario": "pwd-reset",
         "ticket": "I forgot my password and the reset page says my account is locked.",
         "expected": {"category": "identity", "priority": "P3", "action": "answer"},
         "rationale": "One user is impaired and a self-service reset exists.",
-    }
-    return case | overrides
+    } | overrides
 
 
 def _write(tmp_path: Path, *lines: str) -> Path:
