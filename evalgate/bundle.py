@@ -12,7 +12,6 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -27,22 +26,13 @@ class BundleError(ValueError):
     """Raised when a bundle file or its prompt cannot be loaded. Names the file."""
 
 
-def canonical_payload(spec: BundleSpec, prompt: str) -> dict[str, Any]:
-    """The exact structure that is hashed. Excludes name, version and prompt_file.
-
-    `prompt` must already be normalized (see load_bundle).
-    """
-    return {
-        "model": spec.model,
-        "provider": spec.provider.model_dump(mode="json", exclude_none=True),
-        "params": spec.params.model_dump(mode="json", exclude_none=True),
-        "prompt": prompt,
-    }
-
-
 def canonical_hash(spec: BundleSpec, prompt: str) -> str:
+    payload = spec.model_dump(
+        mode="json", include={"model", "provider", "params"}, exclude_none=True
+    )
+    payload["prompt"] = prompt
     blob = json.dumps(
-        canonical_payload(spec, prompt),
+        payload,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
