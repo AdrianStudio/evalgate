@@ -118,7 +118,7 @@ def _field(obj: Any, key: str | int, expected: type | tuple[type, ...], name: st
     """Return obj[key] if present and of the expected type, else raise naming the field."""
     try:
         value = obj[key]
-    except (KeyError, IndexError, TypeError) as exc:
+    except (KeyError, IndexError) as exc:
         raise OpenRouterError(f"response field {name} is missing") from exc
     # bool is a subclass of int; a boolean token count or cost is malformed.
     if isinstance(value, bool) or not isinstance(value, expected):
